@@ -1,0 +1,6 @@
+{
+  "name": "AI Relay Hub",
+  "description": "Connect 12 web AI chatbots and custom AIs in one unified Gemini-blue mobile chat workspace with persistent WebViews, Team Relay mode, limit handoff, and optional Google cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

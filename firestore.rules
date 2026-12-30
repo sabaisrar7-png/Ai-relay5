@@ -1,0 +1,144 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidProject(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.goal is string && data.goal.size() <= 1000 &&
+             data.activeProviderId is string && data.activeProviderId.size() >= 1 && data.activeProviderId.size() <= 80 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data, userId, projectId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.projectId is string &&
+             data.projectId == projectId &&
+             data.role in ['USER', 'ASSISTANT', 'SYSTEM_DIVIDER'] &&
+             data.providerId is string && data.providerId.size() <= 80 &&
+             data.providerName is string && data.providerName.size() <= 80 &&
+             (!('relayRole' in data) || data.relayRole in ['RESEARCHER', 'PLANNER', 'BUILDER', 'REVIEWER']) &&
+             data.content is string && data.content.size() <= 30000 &&
+             data.status in ['SENDING', 'STREAMING', 'DONE', 'RATE_LIMITED', 'ERROR'] &&
+             data.orderIndex is int && data.orderIndex >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProviderConfig(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.url is string && data.url.size() >= 1 && data.url.size() <= 500 &&
+             data.accentKey is string && data.accentKey.size() >= 1 && data.accentKey.size() <= 32 &&
+             data.enabled is bool &&
+             data.builtIn is bool &&
+             data.desktopSite is bool &&
+             data.priorityOrder is int && data.priorityOrder >= 0 && data.priorityOrder <= 200 &&
+             data.connectionStatus in ['CONNECTED', 'NOT_SIGNED_IN', 'COOLDOWN'] &&
+             data.cooldownUntilEpochMs is int && data.cooldownUntilEpochMs >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /projects/{projectId} {
+        allow get: if isOwner(userId) && isValidId(projectId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'goal', 'activeProviderId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'goal', 'activeProviderId', 'createdAt', 'updatedAt']) &&
+                         isValidProject(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         isValidProject(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'goal', 'activeProviderId', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(projectId);
+
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(projectId) && isValidId(messageId);
+          allow list: if isOwner(userId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(projectId) &&
+                           isValidId(messageId) &&
+                           incoming().keys().hasAll(['userId', 'projectId', 'role', 'providerId', 'providerName', 'content', 'status', 'orderIndex', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['userId', 'projectId', 'role', 'providerId', 'providerName', 'relayRole', 'content', 'status', 'orderIndex', 'createdAt', 'updatedAt']) &&
+                           isValidChatMessage(incoming(), userId, projectId);
+
+          allow update: if isOwner(userId) &&
+                           isValidId(projectId) &&
+                           isValidId(messageId) &&
+                           isValidChatMessage(incoming(), userId, projectId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().projectId == existing().projectId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['providerId', 'providerName', 'relayRole', 'content', 'status', 'updatedAt']);
+
+          allow delete: if isOwner(userId) && isValidId(projectId) && isValidId(messageId);
+        }
+      }
+
+      match /providers/{providerId} {
+        allow get: if isOwner(userId) && isValidId(providerId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(providerId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'url', 'accentKey', 'enabled', 'builtIn', 'desktopSite', 'priorityOrder', 'connectionStatus', 'cooldownUntilEpochMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'url', 'accentKey', 'enabled', 'builtIn', 'desktopSite', 'priorityOrder', 'connectionStatus', 'cooldownUntilEpochMs', 'createdAt', 'updatedAt']) &&
+                         isValidProviderConfig(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(providerId) &&
+                         isValidProviderConfig(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().builtIn == existing().builtIn &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'url', 'accentKey', 'enabled', 'desktopSite', 'priorityOrder', 'connectionStatus', 'cooldownUntilEpochMs', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(providerId);
+      }
+    }
+  }
+}
